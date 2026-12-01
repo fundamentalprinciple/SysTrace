@@ -1,4 +1,5 @@
 use clap::Parser;
+use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(
@@ -45,6 +46,26 @@ pub struct Cli {
     #[arg(long)]
     include_loopback: bool,
 
+    /// Enable threshold-based resource alerts
+    #[arg(long)]
+    alerts: bool,
+
+    /// CPU utilization alert threshold (percent)
+    #[arg(long, default_value_t = 80.0)]
+    cpu_threshold: f64,
+
+    /// Memory utilization alert threshold (percent)
+    #[arg(long, default_value_t = 80.0)]
+    memory_threshold: f64,
+
+    /// Filesystem utilization alert threshold (percent)
+    #[arg(long, default_value_t = 90.0)]
+    disk_threshold: f64,
+
+    /// Network throughput alert threshold (MB/s, combined RX + TX)
+    #[arg(long, default_value_t = 100.0)]
+    network_threshold: f64,
+
     /// Enable continuous process monitoring
     #[arg(long)]
     process: bool,
@@ -60,6 +81,10 @@ pub struct Cli {
     /// Monitoring refresh interval in seconds
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
     interval: u64,
+
+    /// Export a diagnostic JSON report to this path
+    #[arg(long, value_name = "PATH")]
+    report: Option<PathBuf>,
 
     /// System overview output format
     #[arg(long, value_parser = ["table", "json"], default_value = "table")]
@@ -81,10 +106,25 @@ pub fn run() {
         cli.disk,
         cli.network,
         cli.process,
+        cli.alerts,
     ];
 
     if modes.iter().filter(|&&mode| mode).count() > 1 {
         eprintln!("Error: Choose only one monitoring mode.");
+        std::process::exit(2);
+    }
+
+    if cli.alerts
+        && [
+            cli.cpu_threshold,
+            cli.memory_threshold,
+            cli.disk_threshold,
+            cli.network_threshold,
+        ]
+        .iter()
+        .any(|value| !value.is_finite() || *value <= 0.0)
+    {
+        eprintln!("Error: alert thresholds must be finite positive numbers.");
         std::process::exit(2);
     }
 
@@ -103,9 +143,28 @@ pub fn run() {
         std::process::exit(2);
     }
 
+    if cli.report.is_some() && (cli.cpu || cli.memory || cli.disk || cli.network || cli.process) {
+        eprintln!("Error: --report is only available in system overview mode.");
+        std::process::exit(2);
+    }
+
     if cli.format != "table" && (cli.cpu || cli.memory || cli.disk || cli.network || cli.process) {
         eprintln!("Error: --format is only available in system overview mode.");
         std::process::exit(2);
+    }
+
+    if cli.alerts {
+        if let Err(error) = crate::system_metrics::alerts::monitor(
+            cli.interval,
+            cli.cpu_threshold,
+            cli.memory_threshold,
+            cli.disk_threshold,
+            cli.network_threshold,
+        ) {
+            eprintln!("Alert monitoring failed: {error}");
+            std::process::exit(1);
+        }
+        return;
     }
 
     if cli.process {
@@ -157,6 +216,14 @@ pub fn run() {
     }
 
     let info = crate::system_metrics::collect();
+
+    if let Some(path) = &cli.report {
+        if let Err(error) = crate::reports::export_json(&info, path) {
+            eprintln!("Report export failed: {error}");
+            std::process::exit(1);
+        }
+        println!("Diagnostic report written to {}", path.display());
+    }
 
     if cli.format == "json" {
         match serde_json::to_string_pretty(&info) {
