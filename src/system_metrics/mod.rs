@@ -7,7 +7,7 @@ use std::ffi::CString;
 use std::fs;
 use std::path::Path;
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct MemoryInfo {
     pub total_kb: Option<u64>,
     pub free_kb: Option<u64>,
@@ -18,7 +18,7 @@ pub struct MemoryInfo {
     pub swap_free_kb: Option<u64>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct FilesystemInfo {
     pub filesystem: String,
     pub filesystem_type: String,
@@ -27,7 +27,7 @@ pub struct FilesystemInfo {
     pub available_bytes: u64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct SystemInfo {
     pub hostname: Option<String>,
     pub kernel_version: Option<String>,

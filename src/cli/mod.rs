@@ -4,9 +4,23 @@ use clap::Parser;
 #[command(
     name = "systrace",
     version,
-    about = "A lightweight Linux system profiler"
+    about = "A lightweight Linux CLI system profiler",
+    long_about = "SysTrace monitors Linux system resources and provides system diagnostics.",
+    after_help = "EXAMPLES:
+  systrace
+  systrace --system --format json
+  systrace --cpu --interval 2
+  systrace --memory
+  systrace --disk
+  systrace --network --interface eth0
+  systrace --process --sort memory
+  systrace --process --filter-process firefox"
 )]
 pub struct Cli {
+    /// Display the complete system overview
+    #[arg(long, visible_alias = "all")]
+    system: bool,
+
     /// Enable continuous CPU monitoring
     #[arg(long)]
     cpu: bool,
@@ -15,7 +29,7 @@ pub struct Cli {
     #[arg(long)]
     memory: bool,
 
-    /// Enable continuous disk and filesystem monitoring
+    /// Enable continuous disk monitoring
     #[arg(long)]
     disk: bool,
 
@@ -24,7 +38,7 @@ pub struct Cli {
     network: bool,
 
     /// Monitor only the specified network interface
-    #[arg(long)]
+    #[arg(long, value_name = "NAME")]
     interface: Option<String>,
 
     /// Include the loopback interface
@@ -39,30 +53,59 @@ pub struct Cli {
     #[arg(long, value_parser = ["cpu", "memory"], default_value = "cpu")]
     sort: String,
 
-    /// Filter processes by name (case-insensitive)
-    #[arg(long)]
+    /// Filter processes by name
+    #[arg(long, value_name = "NAME")]
     filter_process: Option<String>,
 
     /// Monitoring refresh interval in seconds
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
     interval: u64,
+
+    /// System overview output format
+    #[arg(long, value_parser = ["table", "json"], default_value = "table")]
+    format: String,
 }
 
 pub fn run() {
     let cli = Cli::parse();
 
     if !crate::system_metrics::is_linux() {
-        eprintln!("SysTrace requires a Linux environment.");
+        eprintln!("Error: SysTrace requires a Linux environment.");
         std::process::exit(1);
     }
 
-    if (cli.cpu as u8 + cli.memory as u8 + cli.disk as u8 + cli.network as u8 + cli.process as u8)
-        > 1
-    {
-        eprintln!(
-            "Choose only one monitoring mode: --cpu, --memory, --disk, --network, or --process."
-        );
-        std::process::exit(1);
+    let modes = [
+        cli.system,
+        cli.cpu,
+        cli.memory,
+        cli.disk,
+        cli.network,
+        cli.process,
+    ];
+
+    if modes.iter().filter(|&&mode| mode).count() > 1 {
+        eprintln!("Error: Choose only one monitoring mode.");
+        std::process::exit(2);
+    }
+
+    if cli.interface.is_some() && !cli.network {
+        eprintln!("Error: --interface requires --network.");
+        std::process::exit(2);
+    }
+
+    if cli.include_loopback && !cli.network {
+        eprintln!("Error: --include-loopback requires --network.");
+        std::process::exit(2);
+    }
+
+    if (cli.sort != "cpu" || cli.filter_process.is_some()) && !cli.process {
+        eprintln!("Error: --sort and --filter-process require --process.");
+        std::process::exit(2);
+    }
+
+    if cli.format != "table" && (cli.cpu || cli.memory || cli.disk || cli.network || cli.process) {
+        eprintln!("Error: --format is only available in system overview mode.");
+        std::process::exit(2);
     }
 
     if cli.process {
@@ -114,5 +157,16 @@ pub fn run() {
     }
 
     let info = crate::system_metrics::collect();
-    crate::system_metrics::display(&info);
+
+    if cli.format == "json" {
+        match serde_json::to_string_pretty(&info) {
+            Ok(json) => println!("{json}"),
+            Err(error) => {
+                eprintln!("Serialization failed: {error}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        crate::system_metrics::display(&info);
+    }
 }
